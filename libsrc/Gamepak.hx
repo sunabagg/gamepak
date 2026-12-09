@@ -302,6 +302,8 @@ class Gamepak {
                 runtime: runtime,
                 type: this.sprojJson.type
             };
+            if (this.sprojJson.language == "lua" && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
+                header.pluginEntrypoint = this.sprojJson.pluginEntrypoint;
             rootFiles.push({
                 name: "header.json",
                 path: "header.json"
@@ -689,6 +691,8 @@ class Gamepak {
             runtime: runtime,
             type: this.sprojJson.type
         };
+        if (this.sprojJson.language == "lua" && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
+            header.pluginEntrypoint = this.sprojJson.pluginEntrypoint;
         var headerJson = haxe.Json.stringify(header);
         var headerContent = haxe.io.Bytes.ofString(headerJson);
         addToZipFile("header.json", headerContent);
