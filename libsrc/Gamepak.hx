@@ -417,6 +417,62 @@ class Gamepak {
     #end
     }
 
+    /** Bytes read from a file before buildCoroutine pauses for a frame. */
+    static inline var READ_CHUNK: Int = 64 * 1024;
+
+    /**
+     * Pauses the build coroutine without counting a step: unlike yield(), it doesn't
+     * advance cnt, so the progress that buildCoroutineCount predicts stays right.
+     */
+    function pause() {
+    #if lua
+        Coroutine.yield();
+    #end
+    }
+
+    /**
+     * File.getBytes for buildCoroutine. On Lua, File.getBytes reads a byte per call
+     * and can't pause, so a large file (main.lua is several MB) holds the frame for
+     * seconds or minutes. This reads in chunks and pauses after each one.
+     */
+    function readFileCR(path: String): Bytes {
+    #if lua
+        var size = FileSystem.stat(path).size;
+        var bytes = Bytes.alloc(size);
+        var handle = lua.Io.open(path, "rb");
+        if (handle == null) throw "Could not open " + path;
+        var pos = 0;
+        while (pos < size) {
+            var chunk: String = handle.read(READ_CHUNK);
+            if (chunk == null) break;
+            var length = lua.NativeStringTools.len(chunk);
+            for (i in 0...length) {
+                bytes.set(pos + i, lua.NativeStringTools.byte(chunk, i + 1));
+            }
+            pos += length;
+            pause();
+        }
+        handle.close();
+        return pos == size ? bytes : bytes.sub(0, pos);
+    #else
+        return File.getBytes(path);
+    #end
+    }
+
+    /**
+     * Optional: adds the file at diskPath to the zip as zipPath, without its bytes going
+     * through Haxe. On Lua, bytes are handled one at a time, which takes minutes for a
+     * several-MB main.lua, so a host that can copy files natively should set this.
+     * Unset, buildCoroutine reads the file and calls addToZipFile.
+     */
+    public var addFileFromDisk: (zipPath: String, diskPath: String)->Void = null;
+
+    /** Adds a file on disk to the zip from buildCoroutine. */
+    function addFileCR(zipPath: String, diskPath: String) {
+        if (addFileFromDisk != null) addFileFromDisk(zipPath, diskPath);
+        else addToZipFile(zipPath, readFileCR(diskPath));
+    }
+
     public var addToZipFile: (String, Bytes)->Void = null;
     public var createZip: (String)->Void = null;
     public var buildZip: (String)->Void = null;
@@ -575,8 +631,7 @@ class Gamepak {
                 return;
             }
 
-            var mainLuaContent = File.getBytes(mainLuaPath);
-            addToZipFile(this.sprojJson.luabin, mainLuaContent);
+            addFileCR(this.sprojJson.luabin, mainLuaPath);
             rootFiles.push({
                 name: this.sprojJson.luabin,
                 path: this.sprojJson.luabin
@@ -592,8 +647,7 @@ class Gamepak {
                 var sourceMapName = this.sprojJson.luabin + ".map";
                 var sourceMapPath = this.projDirPath + "/" + sourceMapName;
                 if (FileSystem.exists(sourceMapPath)) {
-                    var sourceMapContent = File.getBytes(sourceMapPath);
-                    addToZipFile(sourceMapName, sourceMapContent);
+                    addFileCR(sourceMapName, sourceMapPath);
                     FileSystem.deleteFile(sourceMapPath);
                 }
                 rootFiles.push({
@@ -610,8 +664,7 @@ class Gamepak {
             if (this.sprojJson.apisymbols != false) {
                 var typesXmlPath = this.projDirPath + "/types.xml";
                 if (FileSystem.exists(typesXmlPath)) {
-                    var typesXmlContent = File.getBytes(typesXmlPath);
-                    addToZipFile("types.xml", typesXmlContent);
+                    addFileCR("types.xml", typesXmlPath);
                     FileSystem.deleteFile(typesXmlPath);
                 }
                 rootFiles.push({
@@ -628,11 +681,13 @@ class Gamepak {
         // ----------------------------
         var assetPath = this.projDirPath + "/" + this.sprojJson.assetsdir;
         if (FileSystem.exists(assetPath) && skipAssets == false) {
-            var assets = this.getAllFilesCR(assetPath);
+            var assets = this.getAllFilePathsCR(assetPath);
             yield();
             for (assetKey in assets.keys()) {
                 trace(assetKey);
-                var assetContent = assets.get(assetKey);
+                var assetFile = assets.get(assetKey);
+                // Set only for resources converted to MessagePack; other assets are copied.
+                var assetContent: Bytes = null;
                 yield();
                 var newAssetPath = StringTools.replace(assetKey, "assets/", "");
                 var newAssetPathArr = newAssetPath.split("/");
@@ -660,14 +715,16 @@ class Gamepak {
                     if (StringTools.endsWith(assetKey, resourceFormat)) {
                         newAssetPath += ".dat";
                         yield();
-                        var assetStr = assetContent.toString();
+                        // One read of the whole file; Bytes.toString would go a byte at a time.
+                        var assetStr = File.getContent(assetFile);
                         yield();
                         assetContent = jsonToMsgpackConverter(assetStr);
                     }
                     yield();
                 }
                 yield();
-                addToZipFile(newAssetPath, assetContent);
+                if (assetContent != null) addToZipFile(newAssetPath, assetContent);
+                else addFileCR(newAssetPath, assetFile);
                 Sys.println("Added File: " + newAssetPath);
                 yield();
             }
@@ -723,7 +780,7 @@ class Gamepak {
         // ---------------------------------
         if (this.markExecutable) {
             /*var shebang = "#!/usr/bin/env sunaba\n";
-            var zipBytes = File.getBytes(zipOutputPath);
+            var zipBytes = readFileCR(zipOutputPath);
             var shebangBytes = Bytes.ofString(shebang);
             var outputBytes = Bytes.alloc(shebangBytes.length + zipBytes.length);
             outputBytes.blit(0, shebangBytes, 0, shebangBytes.length);
@@ -743,34 +800,33 @@ class Gamepak {
 #end
 }
 
-    private function getAllFilesCR(dir:String): StringMap<Bytes> {
+    /** The files under dir, by their path in the project, mapped to their path on disk. */
+    private function getAllFilePathsCR(dir:String): StringMap<String> {
         if (!FileSystem.exists(dir)) {
             throw "Directory does not exist: " + dir;
         }
 
         var vdir = StringTools.replace(dir, this.projDirPath, "");
 
-        var assets = new StringMap<Bytes>();
+        var assets = new StringMap<String>();
 
         for (f in FileSystem.readDirectory(dir)) {
             var filePath = dir + "/" + f;
             if (FileSystem.isDirectory(filePath)) {
                 // Recursively get files from subdirectory
-                var subAssets = getAllFilesCR(filePath);
+                var subAssets = getAllFilePathsCR(filePath);
                 for (key in subAssets.keys()) {
                     assets.set(key, subAssets.get(key));
                     yield();
                 }
                 yield();
             } else {
-                // Read file content
-                var content = File.getBytes(filePath);
                 var vfilePath = StringTools.replace(filePath, this.projDirPath, "");
                 if (StringTools.startsWith(vfilePath, "/")) {
                     vfilePath = vfilePath.substr(1);
                 }
                 //Sys.println("Adding file to assets: " + vfilePath);
-                assets.set(vfilePath, content);
+                assets.set(vfilePath, filePath);
                 yield();
             }
         }
