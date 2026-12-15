@@ -67,13 +67,19 @@ class Gamepak {
         diagnostics = [];
         #if fizzle
         var assetsDir: String = this.sprojJson.assetsdir;
-        var entry = this.projDirPath + "/" + ((assetsDir != null && assetsDir != "") ? assetsDir + "/" : "") + this.sprojJson.luabin;
+        var assetsPath = (assetsDir != null && assetsDir != "") ? this.projDirPath + "/" + assetsDir : this.projDirPath;
+        var entry = assetsPath + "/" + this.sprojJson.luabin;
         Sys.println("Type checking fizzle: " + entry);
 
         // Read the files the same way as the rest of the build (fizzle's own reader does not
         // know every target Gamepak runs on).
         var oldReader = fizzle.sema.FileIO.reader;
         fizzle.sema.FileIO.reader = (path: String) -> (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
+        // `#import "app://lib/Util.fz"`: the project's rootUrl is its assets folder
+        var oldRoots = fizzle.sema.FileIO.urlRoots;
+        fizzle.sema.FileIO.urlRoots = new Map();
+        if (this.sprojJson.rootUrl != null && this.sprojJson.rootUrl != "")
+            fizzle.sema.FileIO.urlRoots.set(this.sprojJson.rootUrl, assetsPath);
         try {
             var project = new fizzle.sema.Project(haxe.io.Path.directory(entry));
             project.addFile(entry);
@@ -89,6 +95,7 @@ class Gamepak {
             diagnostics.push({path: entry, line: 1, column: 1, message: "The type check failed: " + e, severity: "warning", source: "fizzle"});
         }
         fizzle.sema.FileIO.reader = oldReader;
+        fizzle.sema.FileIO.urlRoots = oldRoots;
 
         var errorCount = 0;
         for (d in diagnostics) {
