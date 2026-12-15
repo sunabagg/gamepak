@@ -41,6 +41,81 @@ class Gamepak {
 
     public var chmodder: (String)->Void;
 
+    /**
+     * fizzle projects: the type checker's errors and warnings from the last build. A build with
+     * errors fails, as a Haxe project's does when Haxe reports errors. Empty for other languages.
+     */
+    public var diagnostics: Array<GamepakDiagnostic> = [];
+
+    /** Whether the last build found errors in the project's code (see `diagnostics`). */
+    public function hasErrors(): Bool {
+        for (d in diagnostics) {
+            if (d.severity == "error") return true;
+        }
+        return false;
+    }
+
+    /**
+     * Type checks a fizzle project: its main file (`luabin`, in the assets folder) and the files
+     * it imports, which is what the fizzle runtime compiles when the app starts. Fills
+     * `diagnostics`, prints them, and returns false when there are errors.
+     *
+     * The check is compiled in only when Gamepak is built with `--library fizzle`; without it,
+     * fizzle projects are packaged unchecked, and the runtime reports errors when the app starts.
+     */
+    public function checkFizzle(): Bool {
+        diagnostics = [];
+        #if fizzle
+        var assetsDir: String = this.sprojJson.assetsdir;
+        var entry = this.projDirPath + "/" + ((assetsDir != null && assetsDir != "") ? assetsDir + "/" : "") + this.sprojJson.luabin;
+        Sys.println("Type checking fizzle: " + entry);
+
+        // Read the files the same way as the rest of the build (fizzle's own reader does not
+        // know every target Gamepak runs on).
+        var oldReader = fizzle.sema.FileIO.reader;
+        fizzle.sema.FileIO.reader = (path: String) -> (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
+        try {
+            var project = new fizzle.sema.Project(haxe.io.Path.directory(entry));
+            project.addFile(entry);
+            new fizzle.sema.TypeChecker(project).check();
+            project.report.sort();
+            for (e in project.report.errors) addFizzleDiagnostic(e, "error");
+            for (w in project.report.warnings) addFizzleDiagnostic(w, "warning");
+        }
+        catch (e: Dynamic) {
+            // A fault in the checker itself should not stop the build: the runtime compiles the
+            // app again when it starts, and reports any errors then.
+            Sys.println("Warning: the fizzle type check failed: " + e);
+            diagnostics.push({path: entry, line: 1, column: 1, message: "The type check failed: " + e, severity: "warning", source: "fizzle"});
+        }
+        fizzle.sema.FileIO.reader = oldReader;
+
+        var errorCount = 0;
+        for (d in diagnostics) {
+            if (d.severity == "error") errorCount++;
+            Sys.println(d.path + ":" + d.line + ":" + d.column + ": " + d.severity + ": " + d.message);
+        }
+        Sys.println("fizzle: " + errorCount + " error(s), " + (diagnostics.length - errorCount) + " warning(s)");
+        return errorCount == 0;
+        #else
+        Sys.println("Skipping the fizzle type check: this Gamepak was built without the fizzle library.");
+        return true;
+        #end
+    }
+
+    #if fizzle
+    function addFizzleDiagnostic(e: fizzle.Token.ParseError, severity: String) {
+        diagnostics.push({
+            path: e.pos.file,
+            line: e.pos.line,
+            column: e.pos.col,
+            message: e.message,
+            severity: severity,
+            source: "fizzle"
+        });
+    }
+    #end
+
     public function build(snbprojPath: String): Void {
         Sys.println("Building project at: " + snbprojPath);
 
@@ -77,8 +152,8 @@ class Gamepak {
             Sys.println("Source map enabled: " + this.sprojJson.sourcemap);
             Sys.println("Entrypoint: " + this.sprojJson.entrypoint);
             Sys.println("Lua binary: " + this.sprojJson.luabin);
-            Sys.println("Libraries: " + this.sprojJson.libraries.join(", "));
-            Sys.println("Compiler flags: " + this.sprojJson.compilerFlags.join(", "));
+            Sys.println("Libraries: " + (this.sprojJson.libraries != null ? this.sprojJson.libraries.join(", ") : ""));
+            Sys.println("Compiler flags: " + (this.sprojJson.compilerFlags != null ? this.sprojJson.compilerFlags.join(", ") : ""));
 
             if (isAppType(sprojJson.type)) {
                 if (zipOutputPath == "") {
@@ -117,6 +192,13 @@ class Gamepak {
 
             var mainLuaPath: String = "";
             var mainLuaContent: Bytes = null;
+
+            diagnostics = [];
+            if (this.sprojJson.language == "fizzle" && !this.checkFizzle()) {
+                Sys.println("fizzle type check failed");
+                Sys.exit(1);
+                return;
+            }
 
             if (this.sprojJson.language == "haxe") {
                 var command = this.generateHaxeBuildCommand();
@@ -576,6 +658,18 @@ class Gamepak {
 
         createZip(zipOutputPath);
 
+        // ----------------------------------
+        // Phase 3b: fizzle type check
+        // ----------------------------------
+        diagnostics = [];
+        if (this.sprojJson.language == "fizzle") {
+            if (!this.checkFizzle()) {
+                throw "fizzle type check failed";
+                return;
+            }
+            yield();
+        }
+
         // -----------------------------
         // Phase 4: Haxe build command
         // -----------------------------
@@ -847,6 +941,11 @@ class Gamepak {
         // -------------------------------
         count++;
 
+        // Phase 3b: fizzle type check
+        if (this.sprojJson.language == "fizzle") {
+            count++;
+        }
+
         if (this.sprojJson.language == "haxe") {
             // -----------------------------
             // Phase 4: Haxe build command
@@ -1010,9 +1109,12 @@ class Gamepak {
         command += "\n-lua \"" + this.sprojJson.luabin += "\"\n-D lua-vanilla";
 
         var librariesStr = "";
-        for (lib in this.sprojJson.libraries) {
-            librariesStr += "\n--library " + lib;
+        if (this.sprojJson.libraries != null) {
+            for (lib in this.sprojJson.libraries) {
+                librariesStr += "\n--library " + lib;
+            }
         }
+        command += librariesStr;
         command += "\n" + this.sprojJson.compilerFlags.join("\n");
         return command;
     }
