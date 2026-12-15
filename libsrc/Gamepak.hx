@@ -77,8 +77,8 @@ class Gamepak {
             Sys.println("Source map enabled: " + this.sprojJson.sourcemap);
             Sys.println("Entrypoint: " + this.sprojJson.entrypoint);
             Sys.println("Lua binary: " + this.sprojJson.luabin);
-            Sys.println("Libraries: " + this.sprojJson.libraries.join(", "));
-            Sys.println("Compiler flags: " + this.sprojJson.compilerFlags.join(", "));
+            Sys.println("Libraries: " + (this.sprojJson.libraries != null ? this.sprojJson.libraries.join(", ") : ""));
+            Sys.println("Compiler flags: " + (this.sprojJson.compilerFlags != null ? this.sprojJson.compilerFlags.join(", ") : ""));
 
             if (isAppType(sprojJson.type)) {
                 if (zipOutputPath == "") {
@@ -1010,9 +1010,12 @@ class Gamepak {
         command += "\n-lua \"" + this.sprojJson.luabin += "\"\n-D lua-vanilla";
 
         var librariesStr = "";
-        for (lib in this.sprojJson.libraries) {
-            librariesStr += "\n--library " + lib;
+        if (this.sprojJson.libraries != null) {
+            for (lib in this.sprojJson.libraries) {
+                librariesStr += "\n--library " + lib;
+            }
         }
+        command += librariesStr;
         command += "\n" + this.sprojJson.compilerFlags.join("\n");
         return command;
     }
