@@ -11,6 +11,6 @@ typedef GamepakDiagnostic = {
     var message: String;
     /** "error" or "warning". */
     var severity: String;
-    /** What found it, e.g. "moontalk". */
+    /** What found it, e.g. "fizzle". */
     var source: String;
 }

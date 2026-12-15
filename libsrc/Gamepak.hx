@@ -42,7 +42,7 @@ class Gamepak {
     public var chmodder: (String)->Void;
 
     /**
-     * moontalk projects: the type checker's errors and warnings from the last build. A build with
+     * fizzle projects: the type checker's errors and warnings from the last build. A build with
      * errors fails, as a Haxe project's does when Haxe reports errors. Empty for other languages.
      */
     public var diagnostics: Array<GamepakDiagnostic> = [];
@@ -56,62 +56,62 @@ class Gamepak {
     }
 
     /**
-     * Type checks a moontalk project: its main file (`luabin`, in the assets folder) and the files
-     * it imports, which is what the moontalk runtime compiles when the app starts. Fills
+     * Type checks a fizzle project: its main file (`luabin`, in the assets folder) and the files
+     * it imports, which is what the fizzle runtime compiles when the app starts. Fills
      * `diagnostics`, prints them, and returns false when there are errors.
      *
-     * The check is compiled in only when Gamepak is built with `--library moontalk`; without it,
-     * moontalk projects are packaged unchecked, and the runtime reports errors when the app starts.
+     * The check is compiled in only when Gamepak is built with `--library fizzle`; without it,
+     * fizzle projects are packaged unchecked, and the runtime reports errors when the app starts.
      */
-    public function checkMoontalk(): Bool {
+    public function checkFizzle(): Bool {
         diagnostics = [];
-        #if moontalk
+        #if fizzle
         var assetsDir: String = this.sprojJson.assetsdir;
         var entry = this.projDirPath + "/" + ((assetsDir != null && assetsDir != "") ? assetsDir + "/" : "") + this.sprojJson.luabin;
-        Sys.println("Type checking moontalk: " + entry);
+        Sys.println("Type checking fizzle: " + entry);
 
-        // Read the files the same way as the rest of the build (moontalk's own reader does not
+        // Read the files the same way as the rest of the build (fizzle's own reader does not
         // know every target Gamepak runs on).
-        var oldReader = moontalk.sema.FileIO.reader;
-        moontalk.sema.FileIO.reader = (path: String) -> (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
+        var oldReader = fizzle.sema.FileIO.reader;
+        fizzle.sema.FileIO.reader = (path: String) -> (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
         try {
-            var project = new moontalk.sema.Project(haxe.io.Path.directory(entry));
+            var project = new fizzle.sema.Project(haxe.io.Path.directory(entry));
             project.addFile(entry);
-            new moontalk.sema.TypeChecker(project).check();
+            new fizzle.sema.TypeChecker(project).check();
             project.report.sort();
-            for (e in project.report.errors) addMoontalkDiagnostic(e, "error");
-            for (w in project.report.warnings) addMoontalkDiagnostic(w, "warning");
+            for (e in project.report.errors) addFizzleDiagnostic(e, "error");
+            for (w in project.report.warnings) addFizzleDiagnostic(w, "warning");
         }
         catch (e: Dynamic) {
             // A fault in the checker itself should not stop the build: the runtime compiles the
             // app again when it starts, and reports any errors then.
-            Sys.println("Warning: the moontalk type check failed: " + e);
-            diagnostics.push({path: entry, line: 1, column: 1, message: "The type check failed: " + e, severity: "warning", source: "moontalk"});
+            Sys.println("Warning: the fizzle type check failed: " + e);
+            diagnostics.push({path: entry, line: 1, column: 1, message: "The type check failed: " + e, severity: "warning", source: "fizzle"});
         }
-        moontalk.sema.FileIO.reader = oldReader;
+        fizzle.sema.FileIO.reader = oldReader;
 
         var errorCount = 0;
         for (d in diagnostics) {
             if (d.severity == "error") errorCount++;
             Sys.println(d.path + ":" + d.line + ":" + d.column + ": " + d.severity + ": " + d.message);
         }
-        Sys.println("moontalk: " + errorCount + " error(s), " + (diagnostics.length - errorCount) + " warning(s)");
+        Sys.println("fizzle: " + errorCount + " error(s), " + (diagnostics.length - errorCount) + " warning(s)");
         return errorCount == 0;
         #else
-        Sys.println("Skipping the moontalk type check: this Gamepak was built without the moontalk library.");
+        Sys.println("Skipping the fizzle type check: this Gamepak was built without the fizzle library.");
         return true;
         #end
     }
 
-    #if moontalk
-    function addMoontalkDiagnostic(e: moontalk.Token.ParseError, severity: String) {
+    #if fizzle
+    function addFizzleDiagnostic(e: fizzle.Token.ParseError, severity: String) {
         diagnostics.push({
             path: e.pos.file,
             line: e.pos.line,
             column: e.pos.col,
             message: e.message,
             severity: severity,
-            source: "moontalk"
+            source: "fizzle"
         });
     }
     #end
@@ -194,8 +194,8 @@ class Gamepak {
             var mainLuaContent: Bytes = null;
 
             diagnostics = [];
-            if (this.sprojJson.language == "moontalk" && !this.checkMoontalk()) {
-                Sys.println("moontalk type check failed");
+            if (this.sprojJson.language == "fizzle" && !this.checkFizzle()) {
+                Sys.println("fizzle type check failed");
                 Sys.exit(1);
                 return;
             }
@@ -659,12 +659,12 @@ class Gamepak {
         createZip(zipOutputPath);
 
         // ----------------------------------
-        // Phase 3b: moontalk type check
+        // Phase 3b: fizzle type check
         // ----------------------------------
         diagnostics = [];
-        if (this.sprojJson.language == "moontalk") {
-            if (!this.checkMoontalk()) {
-                throw "moontalk type check failed";
+        if (this.sprojJson.language == "fizzle") {
+            if (!this.checkFizzle()) {
+                throw "fizzle type check failed";
                 return;
             }
             yield();
@@ -941,8 +941,8 @@ class Gamepak {
         // -------------------------------
         count++;
 
-        // Phase 3b: moontalk type check
-        if (this.sprojJson.language == "moontalk") {
+        // Phase 3b: fizzle type check
+        if (this.sprojJson.language == "fizzle") {
             count++;
         }
 
