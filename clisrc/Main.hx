@@ -9,7 +9,7 @@ class Main {
 
         var args = Sys.args();
         if (args.length < 1 || args[0] == "-h" || args[0] == "--help") {
-            Sys.println("Usage: gamepak <project.sproj>");
+            Sys.println("Usage: gamepak <project.sproj> [-o output] [--fizzle-lib path/to/fizzle.slib]");
             return;
         }
 
@@ -45,6 +45,12 @@ class Main {
             if (arg == "-nmx") {
                 gamepak.markExecutable = false;
             }
+        }
+
+        // fizzle projects: where `#import "fz://sunaba.fz"` (Sunaba's bindings) is read from
+        var fizzleLib = args.indexOf("--fizzle-lib");
+        if (fizzleLib != -1 && fizzleLib + 1 < args.length) {
+            gamepak.fizzleLibrary = FileSystem.absolutePath(args[fizzleLib + 1]);
         }
 
         gamepak.build(snbprojpath);

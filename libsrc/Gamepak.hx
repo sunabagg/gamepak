@@ -56,15 +56,45 @@ class Gamepak {
     }
 
     /**
+     * Reads `#import` URLs whose root is not the project's own (`fz://sunaba.fz`, Sunaba's
+     * bindings, which the fizzle runtime library serves): the contents, or null if there is no
+     * such file. Hosts that run inside Sunaba set it to read the engine's virtual file system.
+     * Without it, such imports are read from disk as they are, which finds nothing.
+     */
+    public var fizzleUrlReader: Null<String->Null<String>> = null;
+
+    /**
+     * The fizzle runtime library on disk (`libraries/fizzle.slib`, or a folder of its files):
+     * `fz://` imports are read from it when `fizzleUrlReader` is not set. For hosts outside
+     * Sunaba, such as the CLI (`--fizzle-lib`). Reading inside a .slib needs a sys target
+     * other than Lua.
+     */
+    public var fizzleLibrary: Null<String> = null;
+
+    /**
+     * fizzle projects: the app compiled to Lua by the last `checkFizzle`, as the Lua chunk the
+     * fizzle runtime loads instead of compiling the app when it starts (see `fizzleBundleName`).
+     * Null when the check found errors, or for other languages.
+     */
+    public var fizzleBundle: Null<String> = null;
+
+    /** Where `fizzleBundle` goes in the package: next to the main file, as `Main.fz.lua`. */
+    public function fizzleBundleName(): String {
+        return this.sprojJson.luabin + ".lua";
+    }
+
+    /**
      * Type checks a fizzle project: its main file (`luabin`, in the assets folder) and the files
      * it imports, which is what the fizzle runtime compiles when the app starts. Fills
-     * `diagnostics`, prints them, and returns false when there are errors.
+     * `diagnostics`, prints them, and returns false when there are errors. Also compiles the
+     * app to Lua (`fizzleBundle`), so it does not have to be compiled each time it starts.
      *
      * The check is compiled in only when Gamepak is built with `--library fizzle`; without it,
      * fizzle projects are packaged unchecked, and the runtime reports errors when the app starts.
      */
     public function checkFizzle(): Bool {
         diagnostics = [];
+        fizzleBundle = null;
         #if fizzle
         var assetsDir: String = this.sprojJson.assetsdir;
         var assetsPath = (assetsDir != null && assetsDir != "") ? this.projDirPath + "/" + assetsDir : this.projDirPath;
@@ -74,19 +104,28 @@ class Gamepak {
         // Read the files the same way as the rest of the build (fizzle's own reader does not
         // know every target Gamepak runs on).
         var oldReader = fizzle.sema.FileIO.reader;
-        fizzle.sema.FileIO.reader = (path: String) -> (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
+        var urlReader = fizzleUrlReader != null ? fizzleUrlReader : fizzleLibraryReader();
+        fizzle.sema.FileIO.reader = (path: String) -> {
+            if (urlReader != null && fizzle.sema.Paths.scheme(path) != null) return urlReader(path);
+            return (FileSystem.exists(path) && !FileSystem.isDirectory(path)) ? File.getContent(path) : null;
+        };
         // `#import "app://lib/Util.fz"`: the project's rootUrl is its assets folder
         var oldRoots = fizzle.sema.FileIO.urlRoots;
         fizzle.sema.FileIO.urlRoots = new Map();
         if (this.sprojJson.rootUrl != null && this.sprojJson.rootUrl != "")
             fizzle.sema.FileIO.urlRoots.set(this.sprojJson.rootUrl, assetsPath);
         try {
-            var project = new fizzle.sema.Project(haxe.io.Path.directory(entry));
-            project.addFile(entry);
-            new fizzle.sema.TypeChecker(project).check();
-            project.report.sort();
-            for (e in project.report.errors) addFizzleDiagnostic(e, "error");
-            for (w in project.report.warnings) addFizzleDiagnostic(w, "warning");
+            // The transpiler type checks first; the runtime makes the same modules from the app.
+            var transpiler = new fizzle.lua.LuaTranspiler(haxe.io.Path.directory(entry));
+            var main = transpiler.addFile(entry);
+            var outputs = main != null ? transpiler.transpile() : [];
+            transpiler.project.report.sort();
+            for (e in transpiler.errors) addFizzleDiagnostic(e, "error");
+            if (urlReader == null && Lambda.exists(transpiler.errors, e -> e.message.indexOf("Cannot find file 'fz://") == 0))
+                Sys.println("fz:// is served by the fizzle runtime library: give its path with --fizzle-lib (libraries/fizzle.slib)");
+            for (w in transpiler.warnings) addFizzleDiagnostic(w, "warning");
+            if (main != null && transpiler.errors.length == 0)
+                fizzleBundle = makeFizzleBundle(outputs, main.module);
         }
         catch (e: Dynamic) {
             // A fault in the checker itself should not stop the build: the runtime compiles the
@@ -111,6 +150,63 @@ class Gamepak {
     }
 
     #if fizzle
+    /** Reads `fz://` URLs from `fizzleLibrary`; null when it is not set or cannot be read. */
+    function fizzleLibraryReader(): Null<String->Null<String>> {
+        var library = fizzleLibrary;
+        if (library == null || library == "") return null;
+        if (!FileSystem.exists(library)) {
+            Sys.println("Warning: the fizzle library was not found: " + library);
+            return null;
+        }
+        if (FileSystem.isDirectory(library)) {
+            return (path: String) -> {
+                if (!StringTools.startsWith(path, "fz://")) return null;
+                var file = library + "/" + path.substr("fz://".length);
+                return (FileSystem.exists(file) && !FileSystem.isDirectory(file)) ? File.getContent(file) : null;
+            };
+        }
+        #if (sys && !lua)
+        var input = File.read(library, true);
+        var entries = try haxe.zip.Reader.readZip(input) catch (e: Dynamic) {
+            input.close();
+            Sys.println("Warning: could not read the fizzle library " + library + ": " + e);
+            return null;
+        };
+        input.close();
+        var byName = new StringMap<haxe.zip.Entry>();
+        for (entry in entries) byName.set(entry.fileName, entry);
+        return (path: String) -> {
+            if (!StringTools.startsWith(path, "fz://")) return null;
+            var entry = byName.get(path.substr("fz://".length));
+            return entry == null ? null : haxe.zip.Reader.unzip(entry).toString();
+        };
+        #else
+        Sys.println("Warning: this Gamepak cannot read inside " + library + "; give a folder of its files instead");
+        return null;
+        #end
+    }
+
+    /**
+     * `return { entry = "Main", modules = { { name = "Main", chunk = "Main.fz", lua = [[...]] }, ... } }`:
+     * what FizzleHost (the fizzle runtime) hands its loader after compiling an app itself.
+     */
+    static function makeFizzleBundle(outputs: Array<fizzle.lua.LuaTranspiler.LuaOutput>, entry: String): String {
+        var b = new StringBuf();
+        b.add("-- The app compiled by Gamepak with fizzle; the fizzle runtime loads it instead of compiling the app.\n");
+        b.add("return { entry = " + luaQuote(entry) + ", modules = {\n");
+        for (o in outputs) {
+            var chunk = o.source.split("\\").join("/");
+            chunk = chunk.substr(chunk.lastIndexOf("/") + 1);
+            b.add("{ name = " + luaQuote(o.module) + ", chunk = " + luaQuote(chunk) + ", lua = " + fizzle.lua.LuaTranspiler.longString(o.lua) + " },\n");
+        }
+        b.add("} }\n");
+        return b.toString();
+    }
+
+    static function luaQuote(s: String): String {
+        return '"' + s.split("\\").join("\\\\").split('"').join('\\"').split("\n").join("\\n") + '"';
+    }
+
     function addFizzleDiagnostic(e: fizzle.Token.ParseError, severity: String) {
         diagnostics.push({
             path: e.pos.file,
@@ -397,6 +493,22 @@ class Gamepak {
                 name: "header.json",
                 path: "header.json"
             });
+
+            if (fizzleBundle != null) {
+                var bundleName = fizzleBundleName();
+                var bundleContent = haxe.io.Bytes.ofString(fizzleBundle);
+                entries.add({
+                    fileName: bundleName,
+                    fileSize: bundleContent.length,
+                    dataSize: bundleContent.length,
+                    fileTime: Date.now(),
+                    data: bundleContent,
+                    crc32: haxe.crypto.Crc32.make(bundleContent),
+                    compressed: false
+                });
+                rootFiles.push({name: bundleName, path: bundleName});
+                Sys.println("Added File: " + bundleName);
+            }
 
             var headerJson = haxe.Json.stringify(header);
             Sys.println("Adding header to zip file: header.json");
@@ -851,6 +963,14 @@ class Gamepak {
         };
         if (this.sprojJson.language == "lua" && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
             header.pluginEntrypoint = this.sprojJson.pluginEntrypoint;
+        // fizzle: the compiled app, added even when assets are skipped, so it is never stale.
+        if (fizzleBundle != null) {
+            addToZipFile(fizzleBundleName(), haxe.io.Bytes.ofString(fizzleBundle));
+            rootFiles.push({name: fizzleBundleName(), path: fizzleBundleName()});
+            Sys.println("Added File: " + fizzleBundleName());
+            yield();
+        }
+
         var headerJson = haxe.Json.stringify(header);
         var headerContent = haxe.io.Bytes.ofString(headerJson);
         addToZipFile("header.json", headerContent);
