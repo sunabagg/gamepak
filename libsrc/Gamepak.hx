@@ -487,7 +487,7 @@ class Gamepak {
                 runtime: runtime,
                 type: this.sprojJson.type
             };
-            if (this.sprojJson.language == "lua" && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
+            if ((this.sprojJson.language == "lua" || this.sprojJson.language == "fizzle") && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
                 header.pluginEntrypoint = this.sprojJson.pluginEntrypoint;
             rootFiles.push({
                 name: "header.json",
@@ -961,7 +961,7 @@ class Gamepak {
             runtime: runtime,
             type: this.sprojJson.type
         };
-        if (this.sprojJson.language == "lua" && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
+        if ((this.sprojJson.language == "lua" || this.sprojJson.language == "fizzle") && this.sprojJson.pluginEntrypoint != null && this.sprojJson.pluginEntrypoint != "")
             header.pluginEntrypoint = this.sprojJson.pluginEntrypoint;
         // fizzle: the compiled app, added even when assets are skipped, so it is never stale.
         if (fizzleBundle != null) {
