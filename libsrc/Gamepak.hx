@@ -12,6 +12,9 @@ import sys.FileSystem;
 #else
 import org.msgpack.MsgPack;
 #end
+#if fizzle
+import fizzle.Ast;
+#end
 class Gamepak {
 
     public var snbprojPath: String;
@@ -124,8 +127,11 @@ class Gamepak {
             if (urlReader == null && Lambda.exists(transpiler.errors, e -> e.message.indexOf("Cannot find file 'fz://") == 0))
                 Sys.println("fz:// is served by the fizzle runtime library: give its path with --fizzle-lib (libraries/fizzle.slib)");
             for (w in transpiler.warnings) addFizzleDiagnostic(w, "warning");
-            if (main != null && transpiler.errors.length == 0)
-                fizzleBundle = makeFizzleBundle(outputs, main.module);
+            var app = main != null ? fizzleAppClass(transpiler.classes, main) : null;
+            if (app != null && app.error != null)
+                diagnostics.push({path: entry, line: app.line, column: 1, message: app.error, severity: "error", source: "fizzle"});
+            if (main != null && transpiler.errors.length == 0 && app.lua != null)
+                fizzleBundle = makeFizzleBundle(outputs, main.module, app.lua);
         }
         catch (e: Dynamic) {
             // A fault in the checker itself should not stop the build: the runtime compiles the
@@ -187,13 +193,50 @@ class Gamepak {
     }
 
     /**
-     * `return { entry = "Main", modules = { { name = "Main", chunk = "Main.fz", lua = [[...]] }, ... } }`:
-     * what FizzleHost (the fizzle runtime) hands its loader after compiling an app itself.
+     * The class in the app's main file that extends Sunaba.App, as the Lua expression for it
+     * (such as `Main`), or why there is none: a main file must declare exactly one, which the
+     * fizzle runtime creates once the file has run. The same as FizzleHost.appClass in the
+     * fizzle runtime library (Sunaba's fizzle/src/FizzleHost.hx): keep them in step.
      */
-    static function makeFizzleBundle(outputs: Array<fizzle.lua.LuaTranspiler.LuaOutput>, entry: String): String {
+    static function fizzleAppClass(classes: Array<fizzle.sema.Symbols.ClassInfo>, entry: fizzle.sema.Symbols.FileInfo): {?lua: String, ?error: String, line: Int} {
+        var found = [for (c in classes) if (!c.isForeign && c.ctx.file == entry && fizzleExtendsApp(c)) c];
+        if (found.length == 0)
+            return {line: 1, error: "The main file must declare a class that extends Sunaba.App, such as `class Main extends App { func init() { ... } }`"};
+        if (found.length > 1)
+            return {line: found[1].decl.pos.line, error: "The main file declares more than one class that extends Sunaba.App ("
+                + [for (c in found) c.name + ", line " + c.decl.pos.line].join("; ") + "); it must declare one"};
+        return {line: found[0].decl.pos.line, lua: fizzle.lua.LuaNames.cls(found[0])};
+    }
+
+    /** Does `c` extend Sunaba.App, declared (fz://sunaba.fz) or `var App := require("sunaba.App")`? */
+    static function fizzleExtendsApp(c: fizzle.sema.Symbols.ClassInfo): Bool {
+        if (c.foreignSuper != null) return isAppRequire(c.foreignSuper.decl);
+        var s = c.superClass;
+        var guard = 0;
+        while (s != null && guard++ < 100) {
+            if (s.isForeign && s.requirePath == "sunaba.App") return true;
+            if (s.foreignSuper != null) return isAppRequire(s.foreignSuper.decl);
+            s = s.superClass;
+        }
+        return false;
+    }
+
+    static function isAppRequire(v: fizzle.Ast.VarDecl): Bool {
+        return v.init != null && switch v.init.expr {
+            case ECall({expr: EIdent("require")}, [{expr: EConst(CString("sunaba.App"))}]): true;
+            case _: false;
+        }
+    }
+
+    /**
+     * `return { entry = "Main", app = "Main", modules = { { name = "Main", chunk = "Main.fz", lua = [[...]] }, ... } }`:
+     * what FizzleHost (the fizzle runtime) hands its loader after compiling an app itself.
+     * `app` is the class it creates (fizzleAppClass).
+     */
+    static function makeFizzleBundle(outputs: Array<fizzle.lua.LuaTranspiler.LuaOutput>, entry: String, app: String): String {
         var b = new StringBuf();
         b.add("-- The app compiled by Gamepak with fizzle; the fizzle runtime loads it instead of compiling the app.\n");
-        b.add("return { entry = " + luaQuote(entry) + ", modules = {\n");
+        b.add("return { entry = " + luaQuote(entry) + ", app = " + luaQuote(app) + ", modules = {\n");
         for (o in outputs) {
             var chunk = o.source.split("\\").join("/");
             chunk = chunk.substr(chunk.lastIndexOf("/") + 1);
