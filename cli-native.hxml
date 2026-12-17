@@ -1,5 +1,6 @@
 --class-path clisrc
 --main Main
 --library gamepak
+--library fizzle
 --cpp bin/cpp
 -D HAXE_OUTPUT_FILE=gamepak

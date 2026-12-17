@@ -1,5 +1,6 @@
 --class-path clisrc
 --main Main
 --library gamepak
+--library fizzle
 --hl bin/vs2017/gamepak.c
 -D hlgen.makefile=vs2017

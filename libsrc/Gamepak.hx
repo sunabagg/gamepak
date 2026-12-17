@@ -229,7 +229,7 @@ class Gamepak {
     }
 
     /**
-     * `return { entry = "Main", app = "Main", modules = { { name = "Main", chunk = "Main.fz", lua = [[...]] }, ... } }`:
+     * `return { entry = "Main", app = "Main", modules = { { name = "Main", chunk = "Main.fz", source = "/path/to/src/Main.fz", map = "{...}", lua = [[...]] }, ... } }`:
      * what FizzleHost (the fizzle runtime) hands its loader after compiling an app itself.
      * `app` is the class it creates (fizzleAppClass).
      */
@@ -238,9 +238,12 @@ class Gamepak {
         b.add("-- The app compiled by Gamepak with fizzle; the fizzle runtime loads it instead of compiling the app.\n");
         b.add("return { entry = " + luaQuote(entry) + ", app = " + luaQuote(app) + ", modules = {\n");
         for (o in outputs) {
-            var chunk = o.source.split("\\").join("/");
-            chunk = chunk.substr(chunk.lastIndexOf("/") + 1);
-            b.add("{ name = " + luaQuote(o.module) + ", chunk = " + luaQuote(chunk) + ", lua = " + fizzle.lua.LuaTranspiler.longString(o.lua) + " },\n");
+            var source = o.source.split("\\").join("/");
+            var chunk = source.substr(source.lastIndexOf("/") + 1);
+            // `source` and `map` (a version 3 source map of `lua`, line for line) let a debugger
+            // put breakpoints in the .fz file and show it in stack traces.
+            b.add("{ name = " + luaQuote(o.module) + ", chunk = " + luaQuote(chunk) + ", source = " + luaQuote(source)
+                + ", map = " + luaQuote(o.map) + ", lua = " + fizzle.lua.LuaTranspiler.longString(o.lua) + " },\n");
         }
         b.add("} }\n");
         return b.toString();
@@ -266,6 +269,10 @@ class Gamepak {
         Sys.println("Building project at: " + snbprojPath);
 
         snbprojPath = FileSystem.absolutePath(snbprojPath);
+        // Paths are split on "/" below; on Windows they come with "\\".
+        if (StringTools.contains(snbprojPath, "\\")) {
+            snbprojPath = StringTools.replace(snbprojPath, "\\", "/");
+        }
 
         // Here you would implement the logic to build the project
         // For now, we just print a message

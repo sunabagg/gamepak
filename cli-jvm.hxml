@@ -1,4 +1,5 @@
 --class-path clisrc
 --main Main
 --library gamepak
+--library fizzle
 --jvm bin/gamepak.jar
