@@ -99,7 +99,7 @@ class Gamepak {
         diagnostics = [];
         fizzleBundle = null;
         #if fizzle
-        var assetsDir: String = this.sprojJson.assetsdir;
+        var assetsDir: String = sprojJson.scriptdir != null && sprojJson.scriptdir != "" ? sprojJson.scriptdir : sprojJson.assetsdir;
         var assetsPath = (assetsDir != null && assetsDir != "") ? this.projDirPath + "/" + assetsDir : this.projDirPath;
         var entry = assetsPath + "/" + this.sprojJson.luabin;
         Sys.println("Type checking fizzle: " + entry);
@@ -456,9 +456,8 @@ class Gamepak {
             }
 
 
-            var assetPath = this.projDirPath + "/" + this.sprojJson.assetsdir;
-            if (FileSystem.exists(assetPath)) {
-                var assets = this.getAllFiles(assetPath);
+            {
+                var assets = packageFiles(true);
 
                 var assetKeys = [];
                 for (k in assets.keys()) assetKeys.push(k);
@@ -466,7 +465,7 @@ class Gamepak {
 
                 // Add all asset files to the zip
                 for (assetKey in assetKeys) {
-                    var newAssetPath = StringTools.replace(assetKey, "assets/", "");
+                    var newAssetPath = assetKey;
                     var newAssetPathArr = newAssetPath.split("/");
                     if (newAssetPathArr.length > 1) {
                         var folderPath = newAssetPathArr.slice(0, newAssetPathArr.length - 1).join("/");
@@ -487,7 +486,7 @@ class Gamepak {
                             path: newAssetPath
                         });
                     }
-                    var assetContent = assets.get(assetKey);
+                    var assetContent = File.getBytes(assets.get(assetKey));
                     for (resourceFormat in resourceFormats) {
                         if (StringTools.endsWith(assetKey, resourceFormat)) {
                             newAssetPath += ".dat";
@@ -935,9 +934,8 @@ class Gamepak {
         // ----------------------------
         // Phase 8: Add assets to zip
         // ----------------------------
-        var assetPath = this.projDirPath + "/" + this.sprojJson.assetsdir;
-        if (FileSystem.exists(assetPath) && skipAssets == false) {
-            var assets = this.getAllFilePathsCR(assetPath);
+        {
+            var assets = packageFiles(!skipAssets);
             yield();
             for (assetKey in assets.keys()) {
                 trace(assetKey);
@@ -945,7 +943,7 @@ class Gamepak {
                 // Set only for resources converted to MessagePack; other assets are copied.
                 var assetContent: Bytes = null;
                 yield();
-                var newAssetPath = StringTools.replace(assetKey, "assets/", "");
+                var newAssetPath = assetKey;
                 var newAssetPathArr = newAssetPath.split("/");
                 if (newAssetPathArr.length > 1) {
                     var folderPath = newAssetPathArr.slice(0, newAssetPathArr.length - 1).join("/");
@@ -1065,6 +1063,22 @@ class Gamepak {
 }
 
     /** The files under dir, by their path in the project, mapped to their path on disk. */
+    function packageFiles(includeAssets:Bool):StringMap<String> {
+        var files = new StringMap<String>();
+        function collect(folder:String, relative:String, scriptsOnly:Bool) {
+            for (name in FileSystem.readDirectory(folder)) {
+                var disk = folder + "/" + name;
+                var key = relative + name;
+                if (FileSystem.isDirectory(disk)) collect(disk, key + "/", scriptsOnly);
+                else if (!scriptsOnly || StringTools.endsWith(name.toLowerCase(), ".fz")) files.set(key, disk);
+            }
+        }
+        var assets = projDirPath + "/" + sprojJson.assetsdir;
+        if (includeAssets && FileSystem.exists(assets)) collect(assets, "", false);
+        if (sprojJson.language == "fizzle" && sprojJson.scriptdir != null && sprojJson.scriptdir != "")
+            collect(projDirPath + "/" + sprojJson.scriptdir, "", true);
+        return files;
+    }
     private function getAllFilePathsCR(dir:String): StringMap<String> {
         if (!FileSystem.exists(dir)) {
             throw "Directory does not exist: " + dir;
@@ -1143,21 +1157,17 @@ class Gamepak {
         // ----------------------------
         // Phase 8: Add assets to zip
         // ----------------------------
-        var assetPath = this.projDirPath + "/" + this.sprojJson.assetsdir;
-        if (FileSystem.exists(assetPath) && skipAssets == false) {
-            var assets = this.getAllFiles(assetPath);
-            count += this.getAllFilesCount(assetPath);
+        {
+            var assets = packageFiles(!skipAssets);
             count++;
             for (assetKey in assets.keys()) {
                 trace(assetKey);
-                var assetContent = assets.get(assetKey);
                 count++;
                 var newAssetPath = assetKey;
                 count++;
                 for (resourceFormat in resourceFormats) {
                     if (StringTools.endsWith(assetKey, resourceFormat)) {
                         count++;
-                        var assetStr = assetContent.toString();
                         count++;
                     }
                     count++;
